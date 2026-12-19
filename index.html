@@ -6801,18 +6801,31 @@ body.wiz-off #cozyWiz,body.wiz-off #wzMenu{display:none!important}
   function txt(x){ return (x.innerText||"").replace(/\s+/g," ").trim(); }
   function collect(){
     var app=document.getElementById("app"); if(!app) return [];
-    var C=[].slice.call(app.querySelectorAll("h1,h2,h3,h4,p,li,table,figure,blockquote,.card,.opt,pre,.tblock,img,svg.dg,.qstem,.ans"));
-    C=C.filter(function(x){ if(!vis(x)) return false; if(x.closest("#selbar,#tip,nav,.side,.crumbs,button,.chip,.pill,.stats")) return false; var t=txt(x); return /^(IMG|SVG|TABLE|FIGURE)$/i.test(x.tagName)||t.length>=18; });
-    C=C.filter(function(x){ return !C.some(function(y){ return y!==x && y.contains(x) && !/^H[1-4]$/.test(y.tagName); }); });
+    var SKIP="#selbar,#tip,nav,.side,.crumbs,button,.chip,.pill,.stats,input,select,textarea,.row.tools,.toolbar";
+    var all=[].slice.call(app.querySelectorAll("*")), info=new Map();
+    function qual(x){ if(x.closest(SKIP)) return false; var cs=getComputedStyle(x); if(cs.display==="none"||cs.visibility==="hidden") return false;
+      if(/^(IMG|TABLE|FIGURE|SVG|CANVAS)$/i.test(x.tagName)) { var r=x.getBoundingClientRect(); return r.width>60&&r.height>40; }
+      if(!/block|list-item|table|flex|grid/.test(cs.display)&&!/^H[1-6]$/.test(x.tagName)) return false;
+      var t=txt(x); return t.length>=14||(/^H[1-6]$/.test(x.tagName)&&t.length>=3); }
+    for(var k=all.length-1;k>=0;k--){ var x=all[k], q=qual(x), st=info.get(x)||{}; st.q=q; info.set(x,st);
+      if(q||st.has){ var p=x.parentElement; if(p&&p!==app){ var ps=info.get(p)||{}; ps.has=true; info.set(p,ps); } } }
+    var leaves=all.filter(function(x){ var st=info.get(x); return st.q&&(!st.has||/^(IMG|TABLE|FIGURE|SVG)$/i.test(x.tagName)); });
+    leaves=leaves.filter(function(x){ return !leaves.some(function(y){ return y!==x&&/^(TABLE|FIGURE)$/i.test(y.tagName)&&y.contains(x); }); });
+    /* group a short leaf with its small parent (e.g. glossary term + definition) */
+    leaves=leaves.map(function(x){ var p=x.parentElement, t=txt(x).length; while(p&&p!==app&&!/^(H[1-6])$/.test(x.tagName)&&txt(p).length<=Math.max(t*1.7+60,120)&&p.children.length<=4&&!p.querySelector("table,img,figure")) { x=p; p=x.parentElement; } return x; });
+    leaves=leaves.filter(function(x,i){ return leaves.indexOf(x)===i&&!leaves.some(function(y){ return y!==x&&y.contains(x); }); });
+    /* long pages: walk what's on screen and just below it */
+    if(leaves.length>24){ var vis0=leaves.filter(function(x){ var r=x.getBoundingClientRect(); return r.bottom>70; }); leaves=vis0.slice(0,24); }
     var secs=[], cur=null;
-    C.forEach(function(x){ var head=/^H[1-4]$/.test(x.tagName);
-      if(head||!cur||cur.t.length>700){ cur={el:x,t:"",n:0}; secs.push(cur); }
-      var t=x.tagName==="IMG"?"[picture: "+(x.alt||"diagram")+"]":x.tagName==="TABLE"?"[table] "+txt(x).slice(0,400):txt(x);
-      cur.t+=(cur.t?"\n":"")+t; cur.n++; });
-    secs=secs.filter(function(s){ return s.t.length>25; });
+    leaves.forEach(function(x){ var head=/^H[1-6]$/.test(x.tagName);
+      var t=x.tagName==="IMG"?"[picture: "+(x.alt||"diagram")+"]":x.tagName==="TABLE"?"[table] "+txt(x).slice(0,450):txt(x);
+      if(head||!cur||cur.t.length+t.length>380){ cur={el:x,t:""}; secs.push(cur); }
+      cur.t+=(cur.t?"\n":"")+t; });
+    secs=secs.filter(function(s){ return s.t.length>12; });
     while(secs.length>9){ var j=0,best=1e9; for(var i=0;i<secs.length-1;i++){ var L=secs[i].t.length+secs[i+1].t.length; if(L<best){ best=L; j=i; } } secs[j].t+="\n"+secs[j+1].t; secs.splice(j+1,1); }
     return secs.map(function(s){ return {el:s.el,t:s.t.slice(0,900)}; });
   }
+  function pageName(){ var h=document.querySelector("#app h1,#app h2"); var c=((document.querySelector(".crumbs,#crumbs")||{}).innerText||"").replace(/\s+/g," ").trim(); return (c||"")+(h?" · "+txt(h):""); }
   function startTour(){
     closeMenu(); hush(); trEls();
     var stops=collect(); if(!stops.length){ say("🤔 There's not much on this page to explain. Open a subject, notes or a quiz and ask me again!",null,null,6000); return; }
@@ -6822,7 +6835,7 @@ body.wiz-off #cozyWiz,body.wiz-off #wzMenu{display:none!important}
     trIntroFly();
     var a=A(), routes=a&&a.routes?a.routes():[];
     var SHAPE='{"intro":"one sentence","stops":[{"i":0,"say":"...","go":"route or empty","goLabel":"short label or empty","img":"Wikipedia search term for a helpful picture, or empty"}],"outro":"one encouraging sentence"}';
-    var prompt=prof()+" Pitch every explanation to exactly this level and exam. You are walking a student through the page they are looking at, like a friendly tour guide moving from section to section. For EACH numbered section below, write 2 to 4 short sentences in plain words that explain the concept or idea with exam focus. If a section has a question, explain how to answer it and give the answer. If a section has a diagram or table, say what to notice in it. If seeing an example, diagram or practice somewhere else in the app would really help, add a route from this list only: "+JSON.stringify(routes)+". Only if a real photo or diagram would make a section much easier to understand (science structures and processes, maps and landforms, machines and computer hardware, historical people, places and buildings), add img: a specific Wikipedia search term that includes the subject context (for example 'CPU fetch decode execute cycle diagram', 'Indus River map Pakistan'), for at most 2 sections. Never add img for language, grammar, reading, writing or literature skills. Reply with ONLY JSON, no other text, in this shape: "+SHAPE+".\n\nSECTIONS:\n"+stops.map(function(s,i){ return "["+i+"] "+s.t; }).join("\n\n");
+    var prompt=prof()+" Pitch every explanation to exactly this level and exam. The page is: "+pageName()+". If it is a list (a glossary, a list of questions or topics), explain the actual items shown, one by one, not the page's description. You are walking a student through the page they are looking at, like a friendly tour guide moving from section to section. For EACH numbered section below, write 2 to 4 short sentences in plain words that explain the concept or idea with exam focus. If a section has a question, explain how to answer it and give the answer. If a section has a diagram or table, say what to notice in it. If seeing an example, diagram or practice somewhere else in the app would really help, add a route from this list only: "+JSON.stringify(routes)+". Only if a real photo or diagram would make a section much easier to understand (science structures and processes, maps and landforms, machines and computer hardware, historical people, places and buildings), add img: a specific Wikipedia search term that includes the subject context (for example 'CPU fetch decode execute cycle diagram', 'Indus River map Pakistan'), for at most 2 sections. Never add img for language, grammar, reading, writing or literature skills. Reply with ONLY JSON, no other text, in this shape: "+SHAPE+".\n\nSECTIONS:\n"+stops.map(function(s,i){ return "["+i+"] "+s.t; }).join("\n\n");
     if(!a||!a.wizAsk){ trLocal(); return; }
     a.wizAsk(prompt,wname(),[],{bubble:document.createElement("div"),tool:function(){},
       ok:function(ans){ if(!TR) return; var j=null; try{ var m=String(ans||"").match(/\{[\s\S]*\}/); j=JSON.parse(m?m[0]:ans); }catch(x){}
